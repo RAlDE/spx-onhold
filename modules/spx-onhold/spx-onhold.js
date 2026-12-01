@@ -7,7 +7,7 @@
   const TOGGLE_ID = 'spx-onhold-toggle';
   const POSITION_KEY = 'spx-onhold-position-v1';
   const ROUTE_FRAGMENT = '/delivery-assignment/list';
-  const MODULE_VERSION = '0.3.30';
+  const MODULE_VERSION = '0.3.31';
 
   let lastTracking = '';
   let activeSearchUntil = 0;
@@ -1446,12 +1446,36 @@
     return 0;
   }
 
+  // Para Service Point, o status visível no rastreio é "Transportado para SP".
+  // A descrição observada no evento é "Pacote coletado pelo transportador".
+  // Esta identificação é restrita ao Dia da rota; não altera Em rota/OnHold.
+  function nodeRepresentsServicePointRoute(node) {
+    if (!node || typeof node !== 'object' || Array.isArray(node)) return false;
+
+    // Um texto de coleta nunca deve transformar uma ocorrência ou conclusão em rota.
+    const status = String(node.status ?? '').trim();
+    if (['4', '5', '119', '120', '125', '126'].includes(status)) return false;
+
+    const keys = ['status_name', 'state_name', 'event_name', 'event_code',
+      'status_desc', 'status_description', 'title', 'status', 'state'];
+    for (const key of keys) {
+      if (typeof node[key] !== 'string') continue;
+      const label = norm(node[key]).replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim();
+      if (['transportado para sp', 'transported to sp', 'transported to service point'].includes(label)) return true;
+    }
+
+    // Caso o tracking_info traga somente status numérico + mensagem localizada.
+    // Correspondência exata para não tratar qualquer coleta como "Em entrega".
+    return norm(node.message).replace(/[.!]+$/, '').trim() === 'pacote coletado pelo transportador';
+  }
+
   function nodeRepresentsDelivering(node) {
     if (!node || typeof node !== 'object' || Array.isArray(node)) return false;
 
     // O Dia da rota também considera a saída de Return (status 124).
     // A classificação é insensível ao idioma e não inclui OnHold ou devolvido.
-    if (trackingNodeCategory(node) === 'return_returning') return true;
+    if (trackingNodeCategory(node) === 'return_returning' ||
+        nodeRepresentsServicePointRoute(node)) return true;
 
     for (const [key, value] of Object.entries(node)) {
       if (value && typeof value === 'object') continue;
@@ -1482,7 +1506,7 @@
 
     if (!events.length) return '';
 
-    // Dia da rota: último início de rota normal (2) ou Return (124).
+    // Dia da rota: último início de rota normal (2), Return (124) ou Service Point.
     const latest = events.sort((a, b) => b.timestamp - a.timestamp || b.index - a.index)[0];
     const date = new Date(latest.timestamp * 1000);
     const weekday = new Intl.DateTimeFormat('pt-BR', {
